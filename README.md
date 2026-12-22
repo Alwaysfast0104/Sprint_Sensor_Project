@@ -4,7 +4,7 @@ How much can a moving average smooth a noisy distance signal before it starts to
 
 This C++ project explores that question alongside a second one. Can piecewise linear calibration correct a sensor's distance-dependent bias without distorting the shape of each stride?
 
-**Phase 5** · The demo builds a calibration curve from nine static distances, then compares raw, filtered, calibrated and combined readings on two synthetic strides. It also shows how eight filter windows affect peak height and timing.
+**Phase 6** · Save and replay a simulated trial as two CSV files. The [calibration table](data/calibration.csv) contains nine static distances. The [recording](data/simulated_sensor_data.csv) pairs 100 reference heights with raw, filtered, calibrated and combined estimates over two strides.
 
 ## Background
 
@@ -134,7 +134,7 @@ It uses the same sensor settings as the moving trial, with seed 43 for
 calibration and seed 42 for the trial. At each distance it averages 100
 received echoes. Misses trigger a retry, up to 1,000 attempts per point.
 Spikes count because their simulation labels are unavailable to the algorithm.
-The demo prints the resulting table and keeps it in memory.
+The demo prints the resulting table. Use `--export` to save it with the recording.
 
 Each [calibration point](include/PiecewiseLinearCalibrator.hpp) pairs a measured
 mean $m_i$ with a known reference $r_i$, both in metres. For a new measurement
@@ -172,6 +172,49 @@ static distances, the nine-point curve has less than 0.063 mm absolute error
 and beats a line through just the two endpoints. This bound applies only to
 that noiseless simulation.
 
+## Save and replay a trial
+
+Run the executable from the repository root. Paths are relative to the current
+working directory. The examples use a PowerShell build in that directory.
+
+| Command | Behaviour |
+| --- | --- |
+| `.\sprint_demo.exe` | Simulate a new trial and compare eight filter windows. Leave files untouched. |
+| `.\sprint_demo.exe --replay` | Read and validate both files in `data/`, then print the saved tables. |
+| `.\sprint_demo.exe --export` | Create both files. Stop if either already exists. |
+| `.\sprint_demo.exe --export --force` | Replace both files with a new simulation. Save a copy first to keep an earlier trial. |
+
+Replay uses the stored timestamps and estimates. It does not run the random
+sensor model or repeat the eight-window experiment. The files store the
+results for one window. The example uses $N=5$ and the seeds listed above.
+
+### CSV columns
+
+`calibration.csv` pairs each known `reference_m` with the corresponding
+100-echo mean `measured_m`. The correction maps measured values to references.
+
+Each row in `simulated_sensor_data.csv` represents one sampling instant.
+
+| Column | Meaning |
+| --- | --- |
+| `time_s`, `truth_m` | Elapsed seconds and true heel clearance in metres |
+| `raw_m`, `filtered_m` | Sensor reading and trailing mean in metres |
+| `calibrated_m`, `combined_m` | Correction of the raw reading and of the trailing mean in metres |
+| `raw_status` | `received`, `outlier` or `missing` |
+| `calibrated_extrapolated`, `combined_extrapolated` | 1 if the corresponding correction used an end segment outside the table, otherwise 0 |
+
+An empty distance cell means no estimate was available. Zero and negative
+values remain numeric. In the example at 0.03 s, a missed echo leaves
+`raw_m` and `calibrated_m` empty. Earlier echoes still support a filtered
+value of about 2.60 mm and a combined value of about −0.11 mm.
+
+The [CSV reader](src/TrialCsv.cpp) expects the exact headers and unquoted
+comma-separated fields with a decimal point. It accepts LF or CRLF and an
+optional UTF-8 byte order mark. Export preserves double precision. Replay
+checks increasing timestamps, echo status and both corrections against the
+saved curve (absolute tolerance $10^{-12}$ m). Rounding the data in a
+spreadsheet can break this check.
+
 ## Workflow
 
 | Stage | Purpose |
@@ -203,8 +246,9 @@ Report mean absolute error and root mean square error in millimetres. For each w
 From the repository root in PowerShell with MinGW g++ (C++17), run
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp src/PiecewiseLinearCalibrator.cpp src/main.cpp -o sprint_demo.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp src/PiecewiseLinearCalibrator.cpp src/TrialCsv.cpp src/main.cpp -o sprint_demo.exe
 .\sprint_demo.exe
+.\sprint_demo.exe --replay
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp tests/test_simulator.cpp -o test_simulator.exe
 .\test_simulator.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp tests/test_sensor.cpp -o test_sensor.exe
@@ -213,6 +257,8 @@ g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.c
 .\test_filter.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SensorModel.cpp src/MovingAverageFilter.cpp src/PiecewiseLinearCalibrator.cpp tests/test_calibration.cpp -o test_calibration.exe
 .\test_calibration.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/PiecewiseLinearCalibrator.cpp src/TrialCsv.cpp tests/test_csv.cpp -o test_csv.exe
+.\test_csv.exe
 ```
 
 With CMake 3.16 or newer and a single-configuration generator, use
@@ -220,7 +266,7 @@ With CMake 3.16 or newer and a single-configuration generator, use
 ```sh
 cmake -S . -B build
 cmake --build build
-cd build
-ctest --output-on-failure
-./sprint_demo
+(cd build && ctest --output-on-failure)
+./build/sprint_demo
+./build/sprint_demo --replay
 ```

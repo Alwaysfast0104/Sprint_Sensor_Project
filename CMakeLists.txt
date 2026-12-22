@@ -17,8 +17,12 @@ target_include_directories(moving_average PUBLIC include)
 add_library(calibration src/PiecewiseLinearCalibrator.cpp)
 target_include_directories(calibration PUBLIC include)
 
+add_library(trial_csv src/TrialCsv.cpp)
+target_include_directories(trial_csv PUBLIC include)
+target_link_libraries(trial_csv PUBLIC calibration)
+
 add_executable(sprint_demo src/main.cpp)
-target_link_libraries(sprint_demo PRIVATE sprint_simulator sensor_model moving_average calibration)
+target_link_libraries(sprint_demo PRIVATE sprint_simulator sensor_model moving_average trial_csv)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -37,4 +41,8 @@ if(BUILD_TESTING)
     add_executable(test_calibration tests/test_calibration.cpp)
     target_link_libraries(test_calibration PRIVATE calibration moving_average sensor_model)
     add_test(NAME calibration COMMAND test_calibration)
+
+    add_executable(test_csv tests/test_csv.cpp)
+    target_link_libraries(test_csv PRIVATE trial_csv)
+    add_test(NAME csv COMMAND test_csv)
 endif()

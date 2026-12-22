@@ -2,12 +2,14 @@
 #include "PiecewiseLinearCalibrator.hpp"
 #include "SensorModel.hpp"
 #include "SprintSimulator.hpp"
+#include "TrialCsv.hpp"
 
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -47,6 +49,33 @@ void printValue(std::optional<double> value, double scale = 1.0) {
 void printCorrected(const CalibratedReading& reading, double scale = 1.0) {
     printValue(reading.distance, scale);
     std::cout << (reading.extrapolated ? '*' : ' ');
+}
+
+void printTrial(const TrialData& trial, const std::string& calibrationInfo,
+                const std::string& sampleInfo) {
+    std::cout << "Static calibration (" << calibrationInfo << ")\n"
+              << "Reference (m)     Mean (m)\n" << std::fixed << std::setprecision(6);
+    for (const auto& point : trial.points) {
+        printValue(point.reference);
+        printValue(point.measured);
+        std::cout << '\n';
+    }
+
+    std::cout << "\nSynthetic heel clearance (" << trial.samples.size() << " samples, "
+              << sampleInfo << ")\n"
+              << "Calibrated = correct(raw). Combined = correct(filtered). * = extrapolated.\n"
+              << "Time (s)    Truth (m)      Raw (m) Filtered (m)    Calib (m)  Combined (m)     Raw status\n"
+              << std::setprecision(4);
+    for (const auto& row : trial.samples) {
+        std::cout << std::setw(8) << row.time << std::setw(13) << row.truth;
+        printValue(row.sensor.rawDistance);
+        printValue(row.filtered);
+        printCorrected(row.calibrated);
+        printCorrected(row.combined);
+        const char* status = !row.sensor.rawDistance ? "missing" :
+                             row.sensor.isOutlier ? "outlier" : "received";
+        std::cout << "    " << status << '\n';
+    }
 }
 
 void compareWindows(const std::vector<double>& signal,
@@ -96,7 +125,19 @@ void compareWindows(const std::vector<double>& signal,
 }
 } // namespace
 
-int main() try {
+int main(int argc, char* argv[]) try {
+    const std::string mode = argc > 1 ? argv[1] : "";
+    if (argc == 2 && mode == "--replay") {
+        const auto trial = readTrialCsv("data");
+        printTrial(trial, "data/calibration.csv", "data/simulated_sensor_data.csv");
+        return 0;
+    }
+    const bool overwrite = argc == 3 && std::string(argv[2]) == "--force";
+    if (argc != 1 && !(mode == "--export" && (argc == 2 || overwrite))) {
+        std::cerr << "Usage: sprint_demo [--export [--force] | --replay]\n";
+        return 1;
+    }
+
     constexpr double strideFrequency = 2.0;  // Same-foot strides per second
     constexpr double maxHeight = 0.40;       // m
     constexpr double samplingRate = 100.0;   // Hz
@@ -123,35 +164,24 @@ int main() try {
     SensorConfig staticConfig = config;
     staticConfig.seed = config.seed + 1;
     SensorModel staticSensor(staticConfig);
-    const auto points = collectStaticPoints(staticSensor);
-    const PiecewiseLinearCalibrator calibrator(points);
-    std::cout << "Static calibration (" << echoesPerPoint << " echoes per point, seed "
-              << staticConfig.seed << ")\n"
-              << "Reference (m)     Mean (m)\n" << std::fixed << std::setprecision(6);
-    for (const auto& point : points) {
-        printValue(point.reference);
-        printValue(point.measured);
-        std::cout << '\n';
-    }
-
-    std::cout << "\nSynthetic heel clearance (" << signal.size() << " samples, seed "
-              << config.seed << ", N=" << windowSize << ")\n"
-              << "Calibrated = correct(raw). Combined = correct(filtered). * = extrapolated.\n"
-              << "Time (s)    Truth (m)      Raw (m) Filtered (m)    Calib (m)  Combined (m)     Raw status\n"
-              << std::setprecision(4);
+    TrialData trial;
+    trial.points = collectStaticPoints(staticSensor);
+    const PiecewiseLinearCalibrator calibrator(trial.points);
+    trial.samples.reserve(signal.size());
     for (std::size_t i = 0; i < signal.size(); ++i) {
         const auto& reading = readings[i];
-        std::cout << std::setw(8) << static_cast<double>(i) / samplingRate
-                  << std::setw(13) << signal[i];
-        printValue(reading.rawDistance);
         const auto filtered = filter.update(reading.rawDistance);
-        printValue(filtered);
-        printCorrected(calibrator.correctReading(reading.rawDistance));
-        printCorrected(calibrator.correctReading(filtered));
-        const char* status = !reading.rawDistance ? "missing" :
-                             reading.isOutlier ? "outlier" : "received";
-        std::cout << "    " << status << '\n';
+        trial.samples.push_back({static_cast<double>(i) / samplingRate, signal[i], reading,
+                                 filtered, calibrator.correctReading(reading.rawDistance),
+                                 calibrator.correctReading(filtered)});
     }
+    if (mode == "--export") {
+        writeTrialCsv("data", trial, overwrite);
+        std::cout << "Saved data/calibration.csv and data/simulated_sensor_data.csv\n";
+    }
+    printTrial(trial, std::to_string(echoesPerPoint) + " echoes per point, seed " +
+               std::to_string(staticConfig.seed),
+               "seed " + std::to_string(config.seed) + ", N=" + std::to_string(windowSize));
     compareWindows(signal, readings, calibrator, samplingRate, strideFrequency);
 } catch (const std::exception& error) {
     std::cerr << "Demo failed: " << error.what() << '\n';
