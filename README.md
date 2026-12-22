@@ -4,7 +4,7 @@ How much can a moving average smooth a noisy distance signal before it starts to
 
 This C++ project explores that question alongside a second one. Can piecewise linear calibration correct a sensor's distance-dependent bias without distorting the shape of each stride?
 
-**Phase 3** · The demo now pairs each reference height with a simulated ultrasonic reading. Filtering, calibration and evaluation are planned.
+**Phase 4** · The demo prints raw and filtered readings side by side and compares peak height and delay across eight window lengths. Calibration and error analysis are planned.
 
 ## Background
 
@@ -70,14 +70,62 @@ reading can be negative. Clipping it to zero would bias the average upwards.
 `measure(x)` returns one reading. `measureSignal(signal)` keeps one entry per
 input sample, including missing echoes. An empty `rawDistance` prints as
 `--` and is distinct from a valid zero. The `isOutlier` label records an
-injected spike for evaluation only. Future filters should see only the raw
-observations. A 1% probability does not guarantee one event per 100 samples.
+injected spike for evaluation only. The filter receives only the raw readings.
+A 1% probability does not guarantee one event per 100 samples.
 
 A fresh `SensorConfig{}` enables only Gaussian noise. Set `noiseStdDev` to zero
 on that configuration for an ideal sensor. Each model advances its random
 stream across calls. Recreate it with the same configuration and input to
 replay a run on the same C++ standard library implementation. Distribution
 algorithms can vary between implementations.
+
+## Moving average
+
+The demo uses a trailing window of **5 sampling instants**. Each call to
+`update(rawDistance)` advances the window by one slot, including a missed echo.
+The mean uses only the available readings in those slots, even during startup.
+For example, with $N=3$, the input sequence `2, --, 4, 8` gives `2, 2, 3, 6`.
+When every slot is empty the result is `--`. Zero, negative readings and spikes
+all count. Call `reset()` between independent recordings.
+
+Both [implementations](include/MovingAverageFilter.hpp) use $O(N)$ storage.
+`NaiveMovingAverageFilter` sums the window on each update in $O(N)$ time.
+`MovingAverageFilter` keeps a circular buffer, running sum and valid count.
+It removes the oldest contribution and adds the incoming one in $O(1)$ time.
+
+For a full window without gaps, the mean and nominal group delay are
+
+$$
+\bar{y}_t = \frac{1}{N}\sum_{i=0}^{N-1} y_{t-i},
+\qquad \tau = \frac{N-1}{2 f_s}.
+$$
+
+At 100 Hz, a five-sample window adds 20 ms of delay. For independent noise
+on a constant signal, it reduces a 5 mm standard deviation to about 2.24 mm
+($5/\sqrt{5}$). A moving heel also changes height over the window.
+
+### Peak height versus delay
+
+The comparison uses the same first stride for every window. **Clean** filters
+the reference alone to isolate smoothing. **Sensor** filters the simulated
+readings, including bias and noise. **Delay** is theoretical. **Lag** measures
+the time from the sampled reference peak to the filtered sensor peak, taking
+the first maximum in a tie. Noise and missing echoes can change the observed lag.
+
+| Window $N$ | Delay at 100 Hz | Clean peak | Loss from 400 mm |
+| ---: | ---: | ---: | ---: |
+| 1 | 0 ms | 400.0 mm | 0.0 mm |
+| 3 | 10 ms | 398.4 mm | 1.6 mm |
+| 5 | 20 ms | 395.1 mm | 4.9 mm |
+| 7 | 30 ms | 390.3 mm | 9.7 mm |
+| 9 | 40 ms | 383.9 mm | 16.1 mm |
+| 11 | 50 ms | 376.2 mm | 23.8 mm |
+| 15 | 70 ms | 357.0 mm | 43.0 mm |
+| 21 | 100 ms | 321.0 mm | 79.0 mm |
+
+These values use the default synthetic trajectory. A window that flattens
+the peak can partly cancel a positive sensor bias. Peak height alone therefore
+cannot establish which window works best over the full stride.
 
 ## Workflow
 
@@ -110,12 +158,14 @@ Report mean absolute error and root mean square error in millimetres. For each w
 From the repository root in PowerShell with MinGW g++ (C++17), run
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/main.cpp -o sprint_demo.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp src/main.cpp -o sprint_demo.exe
 .\sprint_demo.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp tests/test_simulator.cpp -o test_simulator.exe
 .\test_simulator.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp tests/test_sensor.cpp -o test_sensor.exe
 .\test_sensor.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp tests/test_filter.cpp -o test_filter.exe
+.\test_filter.exe
 ```
 
 With CMake 3.16 or newer and a single-configuration generator, use

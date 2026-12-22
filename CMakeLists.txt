@@ -11,8 +11,11 @@ target_include_directories(sprint_simulator PUBLIC include)
 add_library(sensor_model src/SensorModel.cpp)
 target_include_directories(sensor_model PUBLIC include)
 
+add_library(moving_average src/MovingAverageFilter.cpp)
+target_include_directories(moving_average PUBLIC include)
+
 add_executable(sprint_demo src/main.cpp)
-target_link_libraries(sprint_demo PRIVATE sprint_simulator sensor_model)
+target_link_libraries(sprint_demo PRIVATE sprint_simulator sensor_model moving_average)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -23,4 +26,8 @@ if(BUILD_TESTING)
     add_executable(test_sensor tests/test_sensor.cpp)
     target_link_libraries(test_sensor PRIVATE sensor_model sprint_simulator)
     add_test(NAME sensor COMMAND test_sensor)
+
+    add_executable(test_filter tests/test_filter.cpp)
+    target_link_libraries(test_filter PRIVATE moving_average sensor_model sprint_simulator)
+    add_test(NAME filter COMMAND test_filter)
 endif()
