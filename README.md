@@ -4,7 +4,7 @@ How much can a moving average smooth a noisy distance signal before it starts to
 
 This C++ project explores that question alongside a second one. Can piecewise linear calibration correct a sensor's distance-dependent bias without distorting the shape of each stride?
 
-**Phase 4** · The demo prints raw and filtered readings side by side and compares peak height and delay across eight window lengths. Calibration and error analysis are planned.
+**Phase 5** · The demo builds a calibration curve from nine static distances, then compares raw, filtered, calibrated and combined readings on two synthetic strides. It also shows how eight filter windows affect peak height and timing.
 
 ## Background
 
@@ -127,6 +127,51 @@ These values use the default synthetic trajectory. A window that flattens
 the peak can partly cancel a positive sensor bias. Peak height alone therefore
 cannot establish which window works best over the full stride.
 
+## Piecewise linear calibration
+
+The demo holds a second simulated sensor at **0 to 40 cm in 5 cm steps**.
+It uses the same sensor settings as the moving trial, with seed 43 for
+calibration and seed 42 for the trial. At each distance it averages 100
+received echoes. Misses trigger a retry, up to 1,000 attempts per point.
+Spikes count because their simulation labels are unavailable to the algorithm.
+The demo prints the resulting table and keeps it in memory.
+
+Each [calibration point](include/PiecewiseLinearCalibrator.hpp) pairs a measured
+mean $m_i$ with a known reference $r_i$, both in metres. For a new measurement
+$m$ between two adjacent means, the corrected distance is
+
+$$
+f(m) = r_i + \frac{m - m_i}{m_{i+1} - m_i}(r_{i+1} - r_i).
+$$
+
+The calibrator sorts the pairs by measurement once. It requires at least two
+finite pairs, distinct measured values and strictly increasing, non-negative
+references. Each lookup uses `std::lower_bound` in $O(\log K)$ time for $K$
+points. An exact match returns its reference. Outside the measured range,
+the first or last segment is extended and the output carries a `*` flag.
+This preserves negative estimates near contact and peaks above 40 cm.
+Extrapolation is less certain because there is no reference on the far side.
+
+| Demo column | Calculation | Missing echo |
+| --- | --- | --- |
+| Raw | Simulated reading | `--` |
+| Filtered | Trailing mean of raw readings | Uses other echoes in the window, if any |
+| Calib | Correct the raw reading | `--` |
+| Combined | Correct the trailing mean | `--` only if the whole window is empty |
+
+The correction is strictly increasing, so the filtered and combined peaks
+occur at the same time. In one run with MinGW g++ 15.2 and $N=5$, the first
+stride peaked at **408.0 mm** after filtering and **390.8 mm** after correction.
+Both peaks lagged the 400 mm reference by 20 ms. The absolute peak error rose
+from 8.0 to 9.2 mm in this stride. Calibration can correct sensor bias, but
+it cannot recover peak height lost to averaging.
+
+The [calibration tests](tests/test_calibration.cpp) isolate interpolation by
+turning off noise, spikes and dropouts. At the eight midpoints between the
+static distances, the nine-point curve has less than 0.063 mm absolute error
+and beats a line through just the two endpoints. This bound applies only to
+that noiseless simulation.
+
 ## Workflow
 
 | Stage | Purpose |
@@ -158,7 +203,7 @@ Report mean absolute error and root mean square error in millimetres. For each w
 From the repository root in PowerShell with MinGW g++ (C++17), run
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp src/main.cpp -o sprint_demo.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp src/PiecewiseLinearCalibrator.cpp src/main.cpp -o sprint_demo.exe
 .\sprint_demo.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp tests/test_simulator.cpp -o test_simulator.exe
 .\test_simulator.exe
@@ -166,6 +211,8 @@ g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.c
 .\test_sensor.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/MovingAverageFilter.cpp tests/test_filter.cpp -o test_filter.exe
 .\test_filter.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SensorModel.cpp src/MovingAverageFilter.cpp src/PiecewiseLinearCalibrator.cpp tests/test_calibration.cpp -o test_calibration.exe
+.\test_calibration.exe
 ```
 
 With CMake 3.16 or newer and a single-configuration generator, use
