@@ -4,7 +4,7 @@ How much can a moving average smooth a noisy distance signal before it starts to
 
 This C++ project explores that question alongside a second one. Can piecewise linear calibration correct a sensor's distance-dependent bias without distorting the shape of each stride?
 
-**Phase 2** · The reference trajectory generator and its tests are implemented. Sensor noise, filtering, calibration and evaluation are planned.
+**Phase 3** · The demo now pairs each reference height with a simulated ultrasonic reading. Filtering, calibration and evaluation are planned.
 
 ## Background
 
@@ -39,12 +39,52 @@ returns heights at times `i / samplingRate` strictly before the end of the inter
 The demo prints 100 samples from 0.00 to 0.99 s, with peaks at 0.30 and 0.80 s.
 At other sampling rates, the continuous peak can fall between samples.
 
-## Planned workflow
+## Sensor simulation
+
+[SensorModel](include/SensorModel.hpp) maps each true distance $x$ to a raw
+reading $y$ in metres. For a received echo the model is
+
+$$
+y = ax^2 + bx + c + \epsilon + o, \qquad \epsilon \sim \mathcal{N}(0,\sigma^2).
+$$
+
+The demo uses the following synthetic assumptions. They have not been fitted to
+hardware measurements. Edit `SensorConfig` in [src/main.cpp](src/main.cpp) to
+change the experiment and rebuild.
+
+| Field | Demo value | Meaning |
+| --- | ---: | --- |
+| `quadratic` | 0.10 m⁻¹ | Distance-dependent curvature $a$ |
+| `gain` | 1.0 | Linear gain $b$ |
+| `offset` | 0.002 m | Constant offset $c$ |
+| `noiseStdDev` | 0.005 m | Gaussian noise standard deviation $\sigma$ |
+| `outlierProbability` | 0.01 | Chance of a spike on a received echo |
+| `outlierMagnitude` | 0.050 m | Spike $o$ is equally likely to be positive or negative, otherwise zero |
+| `missingProbability` | 0.01 | Chance of losing the echo at each timestamp |
+| `seed` | 42 | Initial seed for the random number generator |
+
+At 0.40 m the noiseless response is 0.418 m. Of the 18 mm error, 16 mm
+comes from curvature and 2 mm from the offset. Near ground contact, the raw
+reading can be negative. Clipping it to zero would bias the average upwards.
+
+`measure(x)` returns one reading. `measureSignal(signal)` keeps one entry per
+input sample, including missing echoes. An empty `rawDistance` prints as
+`--` and is distinct from a valid zero. The `isOutlier` label records an
+injected spike for evaluation only. Future filters should see only the raw
+observations. A 1% probability does not guarantee one event per 100 samples.
+
+A fresh `SensorConfig{}` enables only Gaussian noise. Set `noiseStdDev` to zero
+on that configuration for an ideal sensor. Each model advances its random
+stream across calls. Recreate it with the same configuration and input to
+replay a run on the same C++ standard library implementation. Distribution
+algorithms can vary between implementations.
+
+## Workflow
 
 | Stage | Purpose |
 | --- | --- |
 | 1. Reference trajectory | Generate a time series of heel clearance with known peak heights and times. |
-| 2. Sensor simulation | Add distance-dependent bias and random noise with a recorded seed. |
+| 2. Sensor simulation | Apply bias, noise, spikes and dropouts using a recorded seed. |
 | 3. Moving average | Smooth the readings using a trailing window of configurable length. |
 | 4. Calibration | Interpolate between measured and reference distances using separate calibration samples. |
 | 5. Evaluation | Compare raw, filtered, calibrated and combined estimates on the same held-out trajectories. |
@@ -70,10 +110,12 @@ Report mean absolute error and root mean square error in millimetres. For each w
 From the repository root in PowerShell with MinGW g++ (C++17), run
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/main.cpp -o sprint_demo.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp src/main.cpp -o sprint_demo.exe
 .\sprint_demo.exe
 g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp tests/test_simulator.cpp -o test_simulator.exe
 .\test_simulator.exe
+g++ -std=c++17 -Wall -Wextra -Iinclude src/SprintSimulator.cpp src/SensorModel.cpp tests/test_sensor.cpp -o test_sensor.exe
+.\test_sensor.exe
 ```
 
 With CMake 3.16 or newer and a single-configuration generator, use
